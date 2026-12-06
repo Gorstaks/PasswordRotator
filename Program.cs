@@ -60,17 +60,29 @@ internal static class Program
     {
         bool force = args.Any(a => a.Equals("--force", StringComparison.OrdinalIgnoreCase));
         bool quiet = args.Any(a => a.Equals("--quiet", StringComparison.OrdinalIgnoreCase));
+        bool hosted = args.Any(a => a.Equals("--hosted", StringComparison.OrdinalIgnoreCase));
         string mode = args.FirstOrDefault(a => !a.Equals("--force", StringComparison.OrdinalIgnoreCase) &&
-                                               !a.Equals("--quiet", StringComparison.OrdinalIgnoreCase))?.Trim().ToLowerInvariant() ?? string.Empty;
+                                               !a.Equals("--quiet", StringComparison.OrdinalIgnoreCase) &&
+                                               !a.Equals("--hosted", StringComparison.OrdinalIgnoreCase))?.Trim().ToLowerInvariant() ?? string.Empty;
         try
         {
             switch (mode)
             {
                 case "":
                 case "--install":
+                    if (hosted) return DeployHosted(force);
                     int rc = Deploy(force);
                     if (!quiet) Report(rc);
                     return rc;
+                case "--host":
+                {
+                    // Runs inside the Sentinel service (SYSTEM) and replaces both scheduled tasks. Stops when Sentinel sets
+                    // the stop event: --stop-event <name>, default Global\Sentinel.Stop.
+                    int si = Array.FindIndex(args, a => a.Equals("--stop-event", StringComparison.OrdinalIgnoreCase));
+                    string stopName = si >= 0 && si + 1 < args.Length ? args[si + 1] : @"Global\Sentinel.Stop";
+                    using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, stopName))
+                        return Rotator.RunHost(stop);
+                }
                 case "--boot":
                     return Rotator.RunBoot();
                 case "--session":
@@ -135,6 +147,35 @@ internal static class Program
         }
         Rotator.Log("Installed, but the first rotation was not confirmed within 30 seconds.");
         return NotConfirmed;
+    }
+
+    /// <summary>
+    /// Install for Sentinel: no copy to Program Files\PasswordRotator and no scheduled tasks. Sentinel runs this
+    /// exe from its own (administrator-only) folder as a SYSTEM child with --host, which blanks the password at
+    /// boot and rotates it from sign-in on. An earlier standalone install (tasks and its folder) is removed.
+    /// </summary>
+    private static int DeployHosted(bool force)
+    {
+        string self = Path.GetFullPath(Process.GetCurrentProcess().MainModule.FileName);
+        int rc = Rotator.Install(force, self, hosted: true);
+        if (rc != 0) return rc;
+
+        string oldDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PasswordRotator");
+        if (Directory.Exists(oldDir) && !string.Equals(Path.GetDirectoryName(self), oldDir, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(oldDir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(oldDir, true);
+                Rotator.Log("Removed the standalone copy in " + oldDir + ".");
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Rotator.Log("Could not remove " + oldDir + ": " + ex.Message);
+            }
+        }
+        return 0;
     }
 
     private const int NotConfirmed = 3;
