@@ -55,3 +55,10 @@ Needs the .NET SDK. Output: `releases\0.0.3\PasswordRotator.exe`.
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md).
+
+## Release and build dependencies
+
+- **Dependencies:** Windows, PowerShell, and the .NET Framework 4.8 compiler (`csc.exe`); no third-party packages are used.
+- **Version:** update the version string in `build.ps1` and keep it in `MAJOR.MINOR.PATCH` form.
+- **Build:** run `./build.ps1` in PowerShell from the repository root; it writes `releases\<version>\PasswordRotator.exe`.
+- **Publish manually:** authenticate `gh` with `gh auth login`, then run `gh release create v<VERSION> releases\<VERSION>\PasswordRotator.exe --title "PasswordRotator <VERSION>" --generate-notes`; alternatively create the tag/release in GitHub and upload the executable. Pushing code does not build or publish a release.
